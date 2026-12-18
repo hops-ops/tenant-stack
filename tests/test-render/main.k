@@ -34,7 +34,7 @@ _items = [
                             name = "capsule"
                             repository = "https://projectcapsule.github.io/charts"
                             # renovate: datasource=helm depName=capsule registryUrl=https://projectcapsule.github.io/charts
-                            version = "0.16.0"
+                            version = "0.16.1"
                         }
                         namespace = "capsule-system"
                         values.manager.resources = {
