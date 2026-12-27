@@ -19,9 +19,12 @@
 #       apiserver, or, for EKS, `aws eks associate-identity-provider-config`),
 #       OR
 #   (b) an oauth2-proxy / authenticating Ingress deployed in front of
-#       capsule-proxy that validates JWTs and passes them through.
-# Neither is composed by this stack — both are operator-managed external
-# prerequisites. See README "Auth integration" for the EKS pattern.
+#       capsule-proxy that validates JWTs and passes them through,
+#       OR
+#   (c) Istio RequestAuthentication + AuthorizationPolicy composed when
+#       spec.capsule.proxy.jwtAuth.enabled is true (see 450-capsule-proxy-jwt-auth).
+# (a) and (b) remain operator-managed external prerequisites. See README
+# "Auth integration" for the EKS pattern and Istio JWT validation.
 #
 # Default values:
 #   - `oidcUsernameClaim`: Zitadel's `preferred_username` (override via spec).
@@ -43,6 +46,12 @@
     "limits" (dict "cpu" "100m" "memory" "256Mi")
   )
 }}
+{{- /* Sidecar injection is required for workload-selector JWT policies. */}}
+{{- if $p.jwtAuth.enabled }}
+  {{- $chartDefaults = mergeOverwrite $chartDefaults (dict
+    "podAnnotations" (dict "sidecar.istio.io/inject" "true")
+  ) }}
+{{- end }}
 {{- $mergedValues := mergeOverwrite $chartDefaults ($p.values | default dict) }}
 ---
 apiVersion: helm.m.crossplane.io/v1beta1

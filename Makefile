@@ -26,7 +26,8 @@ generate-configuration:
 EXAMPLES := \
     examples/tenantstacks/minimal.yaml:: \
     examples/tenantstacks/standard.yaml:: \
-    examples/tenantstacks/with-auth.yaml::
+    examples/tenantstacks/with-auth.yaml:: \
+    examples/tenantstacks/with-jwt-auth.yaml::
 
 render\:all:
 	@tmpdir=$$(mktemp -d); \

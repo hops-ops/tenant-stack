@@ -67,6 +67,40 @@
 {{- $cpProxyReplicas := $cpProxy.replicas | default 1 }}
 
 # ==============================================================================
+# capsule-proxy Istio JWT auth (opt-in)
+# ==============================================================================
+{{- $jwtAuth := $cpProxy.jwtAuth | default dict }}
+{{- $jwtAuthEnabled := false }}
+{{- if hasKey $jwtAuth "enabled" }}
+  {{- $jwtAuthEnabled = $jwtAuth.enabled }}
+{{- end }}
+{{- $jwtAuthIssuer := $jwtAuth.issuer | default "" }}
+{{- $jwtAuthJwksUri := $jwtAuth.jwksUri | default "" }}
+{{- $jwtAuthAudiences := $jwtAuth.audiences | default list }}
+{{- $jwtAuthForwardOriginalToken := true }}
+{{- if hasKey $jwtAuth "forwardOriginalToken" }}
+  {{- $jwtAuthForwardOriginalToken = $jwtAuth.forwardOriginalToken }}
+{{- end }}
+{{- $jwtAuthAllowHealthEndpoints := true }}
+{{- if hasKey $jwtAuth "allowHealthEndpoints" }}
+  {{- $jwtAuthAllowHealthEndpoints = $jwtAuth.allowHealthEndpoints }}
+{{- end }}
+{{- $jwtAuthHealthPaths := $jwtAuth.healthPaths | default list }}
+{{- if eq (len $jwtAuthHealthPaths) 0 }}
+  {{- $jwtAuthHealthPaths = list "/healthz/" "/readyz/" "/healthz" "/readyz" }}
+{{- end }}
+{{- $jwtAuthSelector := $jwtAuth.workloadSelector | default dict }}
+{{- $jwtAuthMatchLabels := $jwtAuthSelector.matchLabels | default dict }}
+{{- if eq (len $jwtAuthMatchLabels) 0 }}
+  {{- $jwtAuthMatchLabels = dict
+    "app.kubernetes.io/name" "capsule-proxy"
+    "app.kubernetes.io/instance" $cpProxyReleaseName
+    "app.kubernetes.io/component" "proxy"
+  }}
+{{- end }}
+{{- $jwtAuthTargetRefs := $jwtAuth.targetRefs | default list }}
+
+# ==============================================================================
 # Auth integration (Zitadel OIDC App composition)
 # ==============================================================================
 # ==============================================================================
@@ -102,6 +136,10 @@
   {{- $authEnabled = $auth.enabled }}
 {{- end }}
 {{- $authIssuerURL := $auth.issuerURL | default "" }}
+{{- /* jwtAuth.issuer overrides; otherwise reuse the AuthStack OIDC issuer. */}}
+{{- if not $jwtAuthIssuer }}
+  {{- $jwtAuthIssuer = $authIssuerURL }}
+{{- end }}
 {{- $authProjectId := $auth.zitadelProjectId | default "" }}
 {{- $authZitadelPCR := $auth.zitadelProviderConfigRef | default dict }}
 {{- $authZitadelPCR = dict
@@ -141,6 +179,17 @@
       "replicas" $cpProxyReplicas
       "values" ($cpProxy.values | default dict)
       "overrideAllValues" ($cpProxy.overrideAllValues | default dict)
+      "jwtAuth" (dict
+        "enabled" $jwtAuthEnabled
+        "issuer" $jwtAuthIssuer
+        "jwksUri" $jwtAuthJwksUri
+        "audiences" $jwtAuthAudiences
+        "forwardOriginalToken" $jwtAuthForwardOriginalToken
+        "allowHealthEndpoints" $jwtAuthAllowHealthEndpoints
+        "healthPaths" $jwtAuthHealthPaths
+        "workloadSelector" (dict "matchLabels" $jwtAuthMatchLabels)
+        "targetRefs" $jwtAuthTargetRefs
+      )
     )
   )
   "auth" (dict

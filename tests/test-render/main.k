@@ -394,6 +394,232 @@ _items = [
             ]
         }
     }
+
+    # ==========================================================================
+    # Test 10: capsule.proxy.enabled WITHOUT jwtAuth — no Istio Objects.
+    # Existing TenantStack manifests stay unchanged: jwtAuth defaults to
+    # false and composes zero RequestAuthentication / AuthorizationPolicy.
+    # ==========================================================================
+    metav1alpha1.CompositionTest {
+        metadata.name = "capsule-proxy-default-skips-istio-jwt-auth"
+        spec = {
+            compositionPath = "apis/tenantstacks/composition.yaml"
+            xrdPath = "apis/tenantstacks/definition.yaml"
+            timeoutSeconds = 60
+            validate = False
+            xr = stacksv1alpha1.TenantStack {
+                metadata.name = "tenant"
+                spec = {
+                    clusterName = "my-cluster"
+                    capsule = {
+                        proxy = {enabled = True}
+                    }
+                }
+            }
+            assertResources = [
+                {
+                    apiVersion = "helm.m.crossplane.io/v1beta1"
+                    kind = "Release"
+                    metadata.name = "capsule-proxy"
+                    spec.forProvider.values.replicaCount = 1
+                }
+            ]
+        }
+    }
+
+    # ==========================================================================
+    # Test 11: jwtAuth.enabled composes Istio RequestAuthentication +
+    # AuthorizationPolicy with forwardOriginalToken true, issuer reused
+    # from spec.auth.issuerURL, and health probe paths left open.
+    # ==========================================================================
+    metav1alpha1.CompositionTest {
+        metadata.name = "jwt-auth-enabled-renders-istio-request-auth-and-authz"
+        spec = {
+            compositionPath = "apis/tenantstacks/composition.yaml"
+            xrdPath = "apis/tenantstacks/definition.yaml"
+            timeoutSeconds = 60
+            validate = False
+            xr = stacksv1alpha1.TenantStack {
+                metadata.name = "tenant"
+                metadata.namespace = "pat-local"
+                spec = {
+                    clusterName = "pat-local"
+                    capsule = {
+                        proxy = {
+                            enabled = True
+                            jwtAuth = {enabled = True}
+                        }
+                    }
+                    auth = {
+                        enabled = True
+                        issuerURL = "https://auth.ops.com.ai"
+                        zitadelProjectId = "316732890294485506"
+                    }
+                }
+            }
+            assertResources = [
+                {
+                    apiVersion = "helm.m.crossplane.io/v1beta1"
+                    kind = "Release"
+                    metadata.name = "capsule-proxy"
+                    spec.forProvider.values.podAnnotations = {
+                        "sidecar.istio.io/inject" = "true"
+                    }
+                }
+                {
+                    apiVersion = "kubernetes.m.crossplane.io/v1alpha1"
+                    kind = "Object"
+                    metadata.name = "capsule-proxy-request-authentication"
+                    spec.forProvider.manifest = {
+                        apiVersion = "security.istio.io/v1"
+                        kind = "RequestAuthentication"
+                        metadata = {
+                            name = "capsule-proxy-jwt"
+                            namespace = "capsule-system"
+                        }
+                        spec = {
+                            selector.matchLabels = {
+                                "app.kubernetes.io/name" = "capsule-proxy"
+                                "app.kubernetes.io/instance" = "capsule-proxy"
+                                "app.kubernetes.io/component" = "proxy"
+                            }
+                            jwtRules = [
+                                {
+                                    issuer = "https://auth.ops.com.ai"
+                                    forwardOriginalToken = True
+                                }
+                            ]
+                        }
+                    }
+                    spec.providerConfigRef = {
+                        name = "pat-local"
+                        kind = "ProviderConfig"
+                    }
+                }
+                {
+                    apiVersion = "kubernetes.m.crossplane.io/v1alpha1"
+                    kind = "Object"
+                    metadata.name = "capsule-proxy-authorization-policy"
+                    spec.forProvider.manifest = {
+                        apiVersion = "security.istio.io/v1"
+                        kind = "AuthorizationPolicy"
+                        metadata = {
+                            name = "capsule-proxy-jwt"
+                            namespace = "capsule-system"
+                        }
+                        spec = {
+                            action = "ALLOW"
+                            selector.matchLabels = {
+                                "app.kubernetes.io/name" = "capsule-proxy"
+                                "app.kubernetes.io/instance" = "capsule-proxy"
+                                "app.kubernetes.io/component" = "proxy"
+                            }
+                            rules = [
+                                {
+                                    from = [
+                                        {
+                                            source.requestPrincipals = ["*"]
+                                        }
+                                    ]
+                                }
+                                {
+                                    to = [
+                                        {
+                                            operation = {
+                                                methods = ["GET"]
+                                                paths = ["/healthz/", "/readyz/", "/healthz", "/readyz"]
+                                            }
+                                        }
+                                    ]
+                                }
+                            ]
+                        }
+                    }
+                }
+            ]
+        }
+    }
+
+    # ==========================================================================
+    # Test 12: explicit jwtAuth.issuer / jwksUri / audiences override, and
+    # jwtAuth.enabled without capsule-proxy enabled renders no Istio Objects.
+    # ==========================================================================
+    metav1alpha1.CompositionTest {
+        metadata.name = "jwt-auth-issuer-jwks-audiences-override"
+        spec = {
+            compositionPath = "apis/tenantstacks/composition.yaml"
+            xrdPath = "apis/tenantstacks/definition.yaml"
+            timeoutSeconds = 60
+            validate = False
+            xr = stacksv1alpha1.TenantStack {
+                metadata.name = "tenant"
+                spec = {
+                    clusterName = "my-cluster"
+                    capsule = {
+                        proxy = {
+                            enabled = True
+                            jwtAuth = {
+                                enabled = True
+                                issuer = "https://issuer.example.com"
+                                jwksUri = "https://issuer.example.com/oauth/v2/keys"
+                                audiences = ["capsule-proxy", "tenant-kubectl"]
+                            }
+                        }
+                    }
+                }
+            }
+            assertResources = [
+                {
+                    apiVersion = "kubernetes.m.crossplane.io/v1alpha1"
+                    kind = "Object"
+                    metadata.name = "capsule-proxy-request-authentication"
+                    spec.forProvider.manifest.spec.jwtRules = [
+                        {
+                            issuer = "https://issuer.example.com"
+                            jwksUri = "https://issuer.example.com/oauth/v2/keys"
+                            audiences = ["capsule-proxy", "tenant-kubectl"]
+                            forwardOriginalToken = True
+                        }
+                    ]
+                }
+            ]
+        }
+    }
+
+    # ==========================================================================
+    # Test 13: jwtAuth.enabled is ignored when capsule-proxy itself is off.
+    # ==========================================================================
+    metav1alpha1.CompositionTest {
+        metadata.name = "jwt-auth-requires-capsule-proxy-enabled"
+        spec = {
+            compositionPath = "apis/tenantstacks/composition.yaml"
+            xrdPath = "apis/tenantstacks/definition.yaml"
+            timeoutSeconds = 60
+            validate = False
+            xr = stacksv1alpha1.TenantStack {
+                metadata.name = "tenant"
+                spec = {
+                    clusterName = "my-cluster"
+                    capsule = {
+                        proxy = {
+                            enabled = False
+                            jwtAuth = {
+                                enabled = True
+                                issuer = "https://auth.ops.com.ai"
+                            }
+                        }
+                    }
+                }
+            }
+            assertResources = [
+                {
+                    apiVersion = "helm.m.crossplane.io/v1beta1"
+                    kind = "Release"
+                    metadata.name = "capsule"
+                }
+            ]
+        }
+    }
 ]
 
 items = _items

@@ -29,6 +29,12 @@ separate iterations tracked under GitKB `tasks/tenant-stack-*`.
   via `oidcUsernameClaim` and filters list/watch responses to the
   namespaces the user owns as a Tenant. **capsule-proxy itself does NOT
   validate JWTs** — see "Auth integration" below.
+- **Istio JWT validation** (optional, off by default) — when
+  `spec.capsule.proxy.jwtAuth.enabled: true`, TenantStack composes Istio
+  `RequestAuthentication` + `AuthorizationPolicy` in front of
+  `capsule-proxy` so Bearer JWTs are cryptographically validated against
+  the OIDC issuer (Zitadel) before the proxy sees them. Existing
+  TenantStack manifests omit this block and render no Istio resources.
 - **AuthStack integration** (optional, off by default) — when
   `spec.auth.enabled: true`, TenantStack composes a Zitadel `Oidc`
   Application MR for tenant kubectl users (`kubectl oidc-login`). The
@@ -152,7 +158,7 @@ kubectl config set-credentials tenant-user --exec-api-version=client.authenticat
 ### Critical prerequisite — JWT trust
 
 **capsule-proxy does NOT validate JWTs itself.** The Bearer token tenants
-present must be validated UPSTREAM by either:
+present must be validated UPSTREAM by one of:
 
 1. **The kube-apiserver's OIDC IdP association.** On EKS this is the
    `IdentityProviderConfig` association — **TenantStack composes it for
@@ -163,6 +169,10 @@ present must be validated UPSTREAM by either:
 2. **An oauth2-proxy / authenticating Ingress in front of capsule-proxy.**
    The Ingress validates the JWT and passes through; capsule-proxy
    trusts the inbound header.
+3. **Istio JWT validation in front of capsule-proxy.** Set
+   `spec.capsule.proxy.jwtAuth.enabled: true` and TenantStack composes
+   `RequestAuthentication` + `AuthorizationPolicy`. See
+   "Istio JWT validation" below.
 
 Without one of them, tenant kubectl calls reach capsule-proxy but the
 apiserver rejects them as unauthenticated.
@@ -224,7 +234,76 @@ issuer and map them via:
 - [ ] AuthStack `status.oidc.issuerURL` known (copy into spec.auth.issuerURL)
 - [ ] A Zitadel Project exists for OIDC apps; capture its ID
 - [ ] `ProviderConfig/default` exists in the TenantStack namespace on the Crossplane cluster, or `spec.auth.zitadelProviderConfigRef` points at the one you created
-- [ ] kube-apiserver OIDC IdP association is wired (or oauth2-proxy is deployed)
+- [ ] kube-apiserver OIDC IdP association is wired (or oauth2-proxy / Istio JWT validation is deployed)
+
+## Istio JWT validation
+
+`capsule-proxy` filters Kubernetes API requests by tenant group/owner
+claims, but it does not verify JWT signatures. When the proxy is reached
+through an ingress or gateway, enable Istio JWT validation so unsigned
+or forged tokens never reach the proxy:
+
+```yaml
+spec:
+  capsule:
+    proxy:
+      enabled: true
+      usernameClaim: preferred_username
+      values:
+        options:
+          # Sidecar JWT validation inspects HTTP. Terminate TLS at the
+          # ingress gateway; Istio mTLS covers the hop to capsule-proxy.
+          enableSSL: false
+      jwtAuth:
+        enabled: true
+        # issuer defaults to spec.auth.issuerURL when that is set.
+        issuer: https://auth.ops.com.ai
+        # Optional. When omitted, Istio discovers JWKS from
+        # {issuer}/.well-known/openid-configuration.
+        # jwksUri: https://auth.ops.com.ai/oauth/v2/keys
+        audiences:
+          - "316732890294485506"
+        # Required so capsule-proxy still receives the validated bearer
+        # token and can impersonate / filter against the apiserver.
+        forwardOriginalToken: true
+        allowHealthEndpoints: true
+  auth:
+    enabled: true
+    issuerURL: https://auth.ops.com.ai
+    zitadelProjectId: "316732890294485506"
+```
+
+When `jwtAuth.enabled` is true **and** capsule-proxy is enabled, TenantStack
+composes:
+
+1. `security.istio.io/v1` `RequestAuthentication` — validates JWTs from
+   `issuer` (or `spec.auth.issuerURL`) with `forwardOriginalToken: true`.
+2. `security.istio.io/v1` `AuthorizationPolicy` — requires
+   `requestPrincipals: ["*"]` for capsule-proxy API traffic, and still
+   allows unauthenticated `GET` on `/healthz/` and `/readyz/` so kubelet
+   probes keep passing.
+
+Default attachment is a workload selector on the capsule-proxy pod labels
+(`app.kubernetes.io/name=capsule-proxy`,
+`app.kubernetes.io/instance=<releaseName>`,
+`app.kubernetes.io/component=proxy`). Override with
+`jwtAuth.workloadSelector.matchLabels`, or set `jwtAuth.targetRefs` to
+attach the policies to a Gateway / Service (Ambient waypoint). The
+composition also annotates capsule-proxy pods with
+`sidecar.istio.io/inject: "true"`.
+
+Prerequisites:
+
+- Istio installed on the target cluster (`istio-stack` or equivalent)
+- capsule-proxy traffic visible to the sidecar as HTTP (disable
+  capsule-proxy's built-in TLS, or terminate TLS before the sidecar)
+- An issuer URL (`jwtAuth.issuer` or `spec.auth.issuerURL`)
+
+A full example lives at
+[`examples/tenantstacks/with-jwt-auth.yaml`](./examples/tenantstacks/with-jwt-auth.yaml).
+
+When `jwtAuth.enabled` is unset or false, TenantStack renders **no**
+Istio resources — existing XR manifests stay compatible.
 
 ## Standard usage
 

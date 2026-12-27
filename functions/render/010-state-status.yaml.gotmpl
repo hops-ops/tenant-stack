@@ -9,7 +9,7 @@
 {{- $observed := $.observed.resources | default dict }}
 
 {{- $checkReady := dict }}
-{{- range $key := list "capsule" "namespace-capsule" "capsule-proxy" "zitadel-oidc-app" "eks-identity-provider" }}
+{{- range $key := list "capsule" "namespace-capsule" "capsule-proxy" "zitadel-oidc-app" "eks-identity-provider" "capsule-proxy-request-authentication" "capsule-proxy-authorization-policy" }}
   {{- $entry := get $observed $key | default dict }}
   {{- $resource := $entry.resource | default dict }}
   {{- $status := $resource.status | default dict }}
@@ -28,6 +28,10 @@
   "capsuleProxy" (dict "ready" (get $checkReady "capsule-proxy"))
   "zitadelOidcApp" (dict "ready" (get $checkReady "zitadel-oidc-app"))
   "eksIdentityProvider" (dict "ready" (get $checkReady "eks-identity-provider"))
+  "capsuleProxyJwtAuth" (dict
+    "requestAuthenticationReady" (get $checkReady "capsule-proxy-request-authentication")
+    "authorizationPolicyReady" (get $checkReady "capsule-proxy-authorization-policy")
+  )
 ) }}
 
 # Overall ready: every enabled component must be Ready. Mirrors the typed
@@ -38,6 +42,10 @@
 {{- end }}
 {{- if $state.capsule.proxy.enabled }}
   {{- if not (get $checkReady "capsule-proxy") }}{{- $overallReady = false }}{{- end }}
+{{- end }}
+{{- if and $state.capsule.proxy.enabled $state.capsule.proxy.jwtAuth.enabled $state.capsule.proxy.jwtAuth.issuer }}
+  {{- if not (get $checkReady "capsule-proxy-request-authentication") }}{{- $overallReady = false }}{{- end }}
+  {{- if not (get $checkReady "capsule-proxy-authorization-policy") }}{{- $overallReady = false }}{{- end }}
 {{- end }}
 {{- if $state.auth.enabled }}
   {{- if not (get $checkReady "zitadel-oidc-app") }}{{- $overallReady = false }}{{- end }}
@@ -52,6 +60,9 @@
     "ready" (get $checkReady "capsule")
     "proxy" (dict
       "ready" (get $checkReady "capsule-proxy")
+      "jwtAuth" (dict
+        "ready" (and (get $checkReady "capsule-proxy-request-authentication") (get $checkReady "capsule-proxy-authorization-policy"))
+      )
     )
   )
   "auth" (dict
