@@ -1,0 +1,46 @@
+apiVersion: hops.ops.com.ai/v1alpha1
+kind: TenantStack
+metadata:
+  name: tenant
+  namespace: pat-local
+spec:
+  clusterName: pat-local
+  labels:
+    team: platform
+  capsule:
+    namespace: capsule-system
+    # renovate: datasource=helm depName=capsule registryUrl=https://projectcapsule.github.io/charts
+    chartVersion: "0.16.1"
+    proxy:
+      enabled: true
+      usernameClaim: preferred_username
+      # Istio sidecar JWT validation needs to inspect HTTP. Terminate TLS
+      # at the ingress gateway and let capsule-proxy speak HTTP in-mesh.
+      # Keep Istio mTLS (or equivalent) on that hop before disabling
+      # capsule-proxy TLS. The kube-apiserver must still trust this issuer.
+      values:
+        options:
+          enableSSL: false
+      jwtAuth:
+        enabled: true
+        # issuer defaults to spec.auth.issuerURL when omitted.
+        issuer: https://auth.ops.com.ai
+        # jwksUri omitted — Istio discovers keys from the issuer's
+        # /.well-known/openid-configuration document.
+        audiences:
+          - "316732890294485506"
+        forwardOriginalToken: true
+        allowHealthEndpoints: true
+  auth:
+    enabled: true
+    # Copy from AuthStack status.oidc.issuerURL. TenantStack expects a
+    # separately-created Zitadel ProviderConfig named default.
+    issuerURL: https://auth.ops.com.ai
+    # Pre-existing Zitadel Project ID (capture from the Zitadel UI or via
+    # `curl POST $issuerURL/management/v1/projects` with the iam-admin PAT).
+    zitadelProjectId: "316732890294485506"
+    oidcClient:
+      name: capsule-proxy
+      redirectUris:
+        - http://localhost:8000
+        - http://localhost:18000

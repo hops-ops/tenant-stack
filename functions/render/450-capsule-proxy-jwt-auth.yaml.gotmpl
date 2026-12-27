@@ -1,0 +1,129 @@
+# code: language=yaml
+#
+# Istio JWT validation in front of capsule-proxy
+#
+# capsule-proxy extracts identity from a Bearer JWT but does NOT verify
+# the token signature. When spec.capsule.proxy.jwtAuth.enabled is true,
+# these Objects put Istio RequestAuthentication + AuthorizationPolicy in
+# front of capsule-proxy so the mesh cryptographically validates JWTs
+# against the OIDC issuer (Zitadel or any OIDC provider) before the
+# request reaches the proxy.
+#
+# Rendered only when ALL of the following hold:
+#   - spec.capsule.proxy.enabled
+#   - spec.capsule.proxy.jwtAuth.enabled
+#   - an issuer is available (jwtAuth.issuer or spec.auth.issuerURL)
+#
+# When jwtAuth is unset or disabled, this file emits nothing — existing
+# TenantStack manifests stay byte-for-byte compatible at the composed
+# resource layer.
+#
+# forwardOriginalToken defaults to true so capsule-proxy still sees the
+# original Authorization: Bearer header and can impersonate / filter.
+#
+# Health probes: capsule-proxy chart defaults are GET /healthz/ (liveness)
+# and GET /readyz/ (readiness) on the probe port. When Istio rewrites
+# those probes through the sidecar, the AuthorizationPolicy must allow
+# them without a JWT or the pods never become Ready.
+#
+# Target: TenantStack currently exposes capsule-proxy as a Helm-managed
+# ClusterIP Service (chart ingress/httproute stay off unless the operator
+# enables them via values). Default attachment is a workloadSelector on
+# the capsule-proxy pod labels. Set jwtAuth.targetRefs to attach the
+# policies to a Gateway / Service (Ambient waypoint) instead.
+#
+
+{{- $p := $state.capsule.proxy }}
+{{- $j := $p.jwtAuth }}
+{{- $k8sPCR := $state.kubernetesProviderConfigRef }}
+{{- $ns := $state.capsule.namespace }}
+{{- $useTargetRefs := gt (len $j.targetRefs) 0 }}
+
+{{- if and $p.enabled $j.enabled (not $j.issuer) }}
+{{- fail "spec.capsule.proxy.jwtAuth.enabled requires jwtAuth.issuer or spec.auth.issuerURL" }}
+{{- end }}
+
+{{- if and $p.enabled $j.enabled $j.issuer }}
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: capsule-proxy-request-authentication
+  annotations:
+    {{ setResourceNameAnnotation "capsule-proxy-request-authentication" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    manifest:
+      apiVersion: security.istio.io/v1
+      kind: RequestAuthentication
+      metadata:
+        name: {{ printf "%s-jwt" $p.releaseName }}
+        namespace: {{ $ns }}
+        labels: {{ $state.labels | toJson }}
+      spec:
+        {{- if $useTargetRefs }}
+        targetRefs:
+          {{- toYaml $j.targetRefs | nindent 10 }}
+        {{- else }}
+        selector:
+          matchLabels: {{ $j.workloadSelector.matchLabels | toJson }}
+        {{- end }}
+        jwtRules:
+          - issuer: {{ $j.issuer | quote }}
+            forwardOriginalToken: {{ $j.forwardOriginalToken }}
+            {{- if $j.jwksUri }}
+            jwksUri: {{ $j.jwksUri | quote }}
+            {{- end }}
+            {{- if gt (len $j.audiences) 0 }}
+            audiences: {{ $j.audiences | toJson }}
+            {{- end }}
+  providerConfigRef:
+    name: {{ $k8sPCR.name }}
+    kind: {{ $k8sPCR.kind }}
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: capsule-proxy-authorization-policy
+  annotations:
+    {{ setResourceNameAnnotation "capsule-proxy-authorization-policy" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    manifest:
+      apiVersion: security.istio.io/v1
+      kind: AuthorizationPolicy
+      metadata:
+        name: {{ printf "%s-jwt" $p.releaseName }}
+        namespace: {{ $ns }}
+        labels: {{ $state.labels | toJson }}
+      spec:
+        {{- if $useTargetRefs }}
+        targetRefs:
+          {{- toYaml $j.targetRefs | nindent 10 }}
+        {{- else }}
+        selector:
+          matchLabels: {{ $j.workloadSelector.matchLabels | toJson }}
+        {{- end }}
+        action: ALLOW
+        rules:
+          # Authenticated JWT principal required for capsule-proxy API traffic.
+          - from:
+              - source:
+                  requestPrincipals:
+                    - "*"
+          {{- if $j.allowHealthEndpoints }}
+          # ALLOW rules are OR'd: probe paths stay reachable without a JWT.
+          - to:
+              - operation:
+                  methods:
+                    - GET
+                  paths: {{ $j.healthPaths | toJson }}
+          {{- end }}
+  providerConfigRef:
+    name: {{ $k8sPCR.name }}
+    kind: {{ $k8sPCR.kind }}
+{{- end }}

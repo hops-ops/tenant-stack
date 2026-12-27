@@ -93,8 +93,9 @@ spec:
                       (via `usernameClaim`) and filters list/watch responses to
                       only the namespaces the user is a Tenant owner of.
                       capsule-proxy itself does NOT validate JWTs — that
-                      happens upstream (EKS apiserver OIDC IdP association OR
-                      oauth2-proxy in front of capsule-proxy). When `spec.auth.enabled`
+                      happens upstream (EKS apiserver OIDC IdP association,
+                      oauth2-proxy, or Istio JWT validation via
+                      `spec.capsule.proxy.jwtAuth`). When `spec.auth.enabled`
                       is true, a Zitadel OIDC Application is auto-provisioned
                       for tenant kubectl users (`kubectl oidc-login`).
                     type: object
@@ -132,6 +133,116 @@ spec:
                         description: Helm values that replace all defaults entirely.
                         type: object
                         x-kubernetes-preserve-unknown-fields: true
+                      jwtAuth:
+                        description: |
+                          Opt-in Istio JWT validation in front of capsule-proxy.
+                          When enabled (and capsule-proxy is enabled), TenantStack
+                          composes a `security.istio.io/v1` RequestAuthentication
+                          plus AuthorizationPolicy that cryptographically validate
+                          Bearer JWTs against the OIDC issuer before traffic
+                          reaches capsule-proxy. Defaults to disabled so existing
+                          TenantStack manifests render no new resources.
+
+                          capsule-proxy still receives the original bearer token
+                          (`forwardOriginalToken` defaults to true) so it can
+                          extract username/groups and filter list/watch.
+
+                          Requires Istio on the target cluster. capsule-proxy
+                          pods must run with an Istio sidecar (the composition
+                          annotates pods with `sidecar.istio.io/inject=true`
+                          when this is enabled) and the sidecar must be able to
+                          inspect HTTP — typically `options.enableSSL: false`
+                          on capsule-proxy, with TLS terminated at the ingress
+                          gateway. Istio Ambient waypoint attachment is supported
+                          via `targetRefs`.
+                        type: object
+                        properties:
+                          enabled:
+                            description: Whether to compose Istio JWT validation in front of capsule-proxy. Defaults to false. When unset or false, zero Istio resources are rendered.
+                            type: boolean
+                            default: false
+                          issuer:
+                            description: |
+                              OIDC issuer URL used in the Istio JWT rule
+                              (`iss` claim). When unset, defaults to
+                              `spec.auth.issuerURL`. One of the two must be
+                              set when jwtAuth.enabled is true.
+                            type: string
+                          jwksUri:
+                            description: |
+                              Optional explicit JWKS URI. When unset, Istio
+                              discovers keys from
+                              `{issuer}/.well-known/openid-configuration`.
+                            type: string
+                          audiences:
+                            description: Optional list of allowed JWT `aud` values. When empty, Istio does not restrict audience beyond its default JWT rule behavior.
+                            type: array
+                            items:
+                              type: string
+                          forwardOriginalToken:
+                            description: |
+                              Keep the original bearer token on the upstream
+                              request to capsule-proxy. Defaults to true —
+                              capsule-proxy needs the JWT to extract identity
+                              and filter list/watch against the Kubernetes API.
+                            type: boolean
+                            default: true
+                          workloadSelector:
+                            description: |
+                              Istio workload selector matching capsule-proxy
+                              pods. Defaults to the chart selector labels
+                              (`app.kubernetes.io/name=capsule-proxy`,
+                              `app.kubernetes.io/instance=<releaseName>`,
+                              `app.kubernetes.io/component=proxy`). Ignored
+                              when `targetRefs` is set.
+                            type: object
+                            properties:
+                              matchLabels:
+                                description: Pod labels the RequestAuthentication and AuthorizationPolicy select.
+                                type: object
+                                additionalProperties:
+                                  type: string
+                          targetRefs:
+                            description: |
+                              Optional Istio policy targetRefs (Gateway,
+                              GatewayClass, Service, or ServiceEntry). Use this
+                              for Ambient waypoints or to attach JWT validation
+                              at an ingress Gateway. Target refs must live in
+                              the capsule-proxy namespace — Istio PolicyTargetReference
+                              has no namespace field. Prefer a dedicated Gateway
+                              or the capsule-proxy Service; attaching to a shared
+                              ingress Gateway applies the ALLOW policy to every
+                              route on that Gateway. When set, `workloadSelector`
+                              is omitted because Istio allows at most one of
+                              selector or targetRefs.
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                group:
+                                  type: string
+                                kind:
+                                  type: string
+                                name:
+                                  type: string
+                          allowHealthEndpoints:
+                            description: |
+                              When true (default), the AuthorizationPolicy also
+                              allows unauthenticated GET requests to capsule-proxy
+                              health probe paths so kubelet liveness/readiness
+                              checks keep passing when probes are rewritten
+                              through the Istio sidecar.
+                            type: boolean
+                            default: true
+                          healthPaths:
+                            description: |
+                              Probe paths exempted from JWT when
+                              allowHealthEndpoints is true. Defaults to
+                              capsule-proxy chart probes `/healthz/` and
+                              `/readyz/` (plus the slashless variants).
+                            type: array
+                            items:
+                              type: string
               aws:
                 description: |
                   AWS integration. Couples this stack to AWS EKS, but stays
@@ -295,6 +406,12 @@ spec:
                     properties:
                       ready:
                         type: boolean
+                      jwtAuth:
+                        type: object
+                        properties:
+                          ready:
+                            description: True when the composed Istio RequestAuthentication and AuthorizationPolicy Objects are Ready.
+                            type: boolean
               aws:
                 type: object
                 properties:
