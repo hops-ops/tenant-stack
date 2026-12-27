@@ -89,11 +89,16 @@
 {{- if eq (len $jwtAuthHealthPaths) 0 }}
   {{- $jwtAuthHealthPaths = list "/healthz/" "/readyz/" "/healthz" "/readyz" }}
 {{- end }}
+{{- $cpProxyChartValues := $cpProxy.values | default dict }}
+{{- if gt (len ($cpProxy.overrideAllValues | default dict)) 0 }}
+  {{- $cpProxyChartValues = $cpProxy.overrideAllValues }}
+{{- end }}
+{{- $cpProxyAppName := $cpProxyChartValues.nameOverride | default "capsule-proxy" }}
 {{- $jwtAuthSelector := $jwtAuth.workloadSelector | default dict }}
 {{- $jwtAuthMatchLabels := $jwtAuthSelector.matchLabels | default dict }}
 {{- if eq (len $jwtAuthMatchLabels) 0 }}
   {{- $jwtAuthMatchLabels = dict
-    "app.kubernetes.io/name" "capsule-proxy"
+    "app.kubernetes.io/name" $cpProxyAppName
     "app.kubernetes.io/instance" $cpProxyReleaseName
     "app.kubernetes.io/component" "proxy"
   }}

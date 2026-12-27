@@ -39,6 +39,10 @@
 {{- $ns := $state.capsule.namespace }}
 {{- $useTargetRefs := gt (len $j.targetRefs) 0 }}
 
+{{- if and $p.enabled $j.enabled (not $j.issuer) }}
+{{- fail "spec.capsule.proxy.jwtAuth.enabled requires jwtAuth.issuer or spec.auth.issuerURL" }}
+{{- end }}
+
 {{- if and $p.enabled $j.enabled $j.issuer }}
 ---
 apiVersion: kubernetes.m.crossplane.io/v1alpha1

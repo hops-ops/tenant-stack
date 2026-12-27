@@ -207,10 +207,14 @@ spec:
                               Optional Istio policy targetRefs (Gateway,
                               GatewayClass, Service, or ServiceEntry). Use this
                               for Ambient waypoints or to attach JWT validation
-                              at an ingress Gateway instead of (or in addition
-                              to targeting) capsule-proxy pods. When set,
-                              `workloadSelector` is omitted because Istio allows
-                              at most one of selector or targetRefs.
+                              at an ingress Gateway. Target refs must live in
+                              the capsule-proxy namespace — Istio PolicyTargetReference
+                              has no namespace field. Prefer a dedicated Gateway
+                              or the capsule-proxy Service; attaching to a shared
+                              ingress Gateway applies the ALLOW policy to every
+                              route on that Gateway. When set, `workloadSelector`
+                              is omitted because Istio allows at most one of
+                              selector or targetRefs.
                             type: array
                             items:
                               type: object
@@ -220,8 +224,6 @@ spec:
                                 kind:
                                   type: string
                                 name:
-                                  type: string
-                                namespace:
                                   type: string
                           allowHealthEndpoints:
                             description: |

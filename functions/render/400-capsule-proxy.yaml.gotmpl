@@ -46,13 +46,25 @@
     "limits" (dict "cpu" "100m" "memory" "256Mi")
   )
 }}
-{{- /* Sidecar injection is required for workload-selector JWT policies. */}}
+{{- /* Sidecar injection is required for workload-selector JWT policies.
+     Istio honors the sidecar.istio.io/inject LABEL (the annotation was
+     removed). */}}
 {{- if $p.jwtAuth.enabled }}
   {{- $chartDefaults = mergeOverwrite $chartDefaults (dict
-    "podAnnotations" (dict "sidecar.istio.io/inject" "true")
+    "podLabels" (dict "sidecar.istio.io/inject" "true")
   ) }}
 {{- end }}
 {{- $mergedValues := mergeOverwrite $chartDefaults ($p.values | default dict) }}
+{{- $emittedValues := $mergedValues }}
+{{- if gt (len $p.overrideAllValues) 0 }}
+  {{- $emittedValues = $p.overrideAllValues }}
+  {{- if $p.jwtAuth.enabled }}
+    {{- $overridePodLabels := $emittedValues.podLabels | default dict }}
+    {{- $emittedValues = mergeOverwrite $emittedValues (dict
+      "podLabels" (mergeOverwrite (dict "sidecar.istio.io/inject" "true") $overridePodLabels)
+    ) }}
+  {{- end }}
+{{- end }}
 ---
 apiVersion: helm.m.crossplane.io/v1beta1
 kind: Release
@@ -72,13 +84,8 @@ spec:
       version: {{ $p.chartVersion | quote }}
     namespace: {{ $state.capsule.namespace }}
     wait: true
-    {{- if gt (len $p.overrideAllValues) 0 }}
     values:
-      {{- toYaml $p.overrideAllValues | nindent 6 }}
-    {{- else }}
-    values:
-      {{- toYaml $mergedValues | nindent 6 }}
-    {{- end }}
+      {{- toYaml $emittedValues | nindent 6 }}
   rollbackLimit: 3
   providerConfigRef:
     name: {{ $state.helmProviderConfigRef.name }}

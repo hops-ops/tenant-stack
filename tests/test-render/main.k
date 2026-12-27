@@ -462,7 +462,7 @@ _items = [
                     apiVersion = "helm.m.crossplane.io/v1beta1"
                     kind = "Release"
                     metadata.name = "capsule-proxy"
-                    spec.forProvider.values.podAnnotations = {
+                    spec.forProvider.values.podLabels = {
                         "sidecar.istio.io/inject" = "true"
                     }
                 }
@@ -581,6 +581,47 @@ _items = [
                             forwardOriginalToken = True
                         }
                     ]
+                }
+            ]
+        }
+    }
+
+    # ==========================================================================
+    # Test 14: nameOverride changes the default Istio workload selector.
+    # ==========================================================================
+    metav1alpha1.CompositionTest {
+        metadata.name = "jwt-auth-selector-follows-name-override"
+        spec = {
+            compositionPath = "apis/tenantstacks/composition.yaml"
+            xrdPath = "apis/tenantstacks/definition.yaml"
+            timeoutSeconds = 60
+            validate = False
+            xr = stacksv1alpha1.TenantStack {
+                metadata.name = "tenant"
+                spec = {
+                    clusterName = "my-cluster"
+                    capsule = {
+                        proxy = {
+                            enabled = True
+                            values = {nameOverride = "tenant-proxy"}
+                            jwtAuth = {
+                                enabled = True
+                                issuer = "https://auth.ops.com.ai"
+                            }
+                        }
+                    }
+                }
+            }
+            assertResources = [
+                {
+                    apiVersion = "kubernetes.m.crossplane.io/v1alpha1"
+                    kind = "Object"
+                    metadata.name = "capsule-proxy-request-authentication"
+                    spec.forProvider.manifest.spec.selector.matchLabels = {
+                        "app.kubernetes.io/name" = "tenant-proxy"
+                        "app.kubernetes.io/instance" = "capsule-proxy"
+                        "app.kubernetes.io/component" = "proxy"
+                    }
                 }
             ]
         }

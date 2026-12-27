@@ -171,8 +171,10 @@ present must be validated UPSTREAM by one of:
    trusts the inbound header.
 3. **Istio JWT validation in front of capsule-proxy.** Set
    `spec.capsule.proxy.jwtAuth.enabled: true` and TenantStack composes
-   `RequestAuthentication` + `AuthorizationPolicy`. See
-   "Istio JWT validation" below.
+   `RequestAuthentication` + `AuthorizationPolicy`. This authenticates
+   the hop to capsule-proxy. The kube-apiserver must still trust the
+   same issuer (option 1) because capsule-proxy forwards the original
+   bearer token. See "Istio JWT validation" below.
 
 Without one of them, tenant kubectl calls reach capsule-proxy but the
 apiserver rejects them as unauthenticated.
@@ -284,20 +286,28 @@ composes:
    probes keep passing.
 
 Default attachment is a workload selector on the capsule-proxy pod labels
-(`app.kubernetes.io/name=capsule-proxy`,
+(`app.kubernetes.io/name` from chart `nameOverride` or `capsule-proxy`,
 `app.kubernetes.io/instance=<releaseName>`,
 `app.kubernetes.io/component=proxy`). Override with
 `jwtAuth.workloadSelector.matchLabels`, or set `jwtAuth.targetRefs` to
-attach the policies to a Gateway / Service (Ambient waypoint). The
-composition also annotates capsule-proxy pods with
-`sidecar.istio.io/inject: "true"`.
+attach the policies to a Gateway / Service in the capsule-proxy
+namespace (Ambient waypoint). Prefer a dedicated Gateway or the
+capsule-proxy Service: a shared ingress Gateway applies the ALLOW
+policy to every route on that Gateway. The composition labels
+capsule-proxy pods with `sidecar.istio.io/inject: "true"` so Istio
+injects a sidecar even when the namespace is unlabeled.
 
 Prerequisites:
 
 - Istio installed on the target cluster (`istio-stack` or equivalent)
 - capsule-proxy traffic visible to the sidecar as HTTP (disable
   capsule-proxy's built-in TLS, or terminate TLS before the sidecar)
-- An issuer URL (`jwtAuth.issuer` or `spec.auth.issuerURL`)
+- Istio mTLS (or another encrypted hop) on the path to capsule-proxy
+  before disabling the proxy's own TLS
+- An issuer URL (`jwtAuth.issuer` or `spec.auth.issuerURL`). Enabling
+  jwtAuth without an issuer fails render.
+- kube-apiserver OIDC trust for the same issuer — Istio validation in
+  front of capsule-proxy does not register the issuer with the apiserver
 
 A full example lives at
 [`examples/tenantstacks/with-jwt-auth.yaml`](./examples/tenantstacks/with-jwt-auth.yaml).

@@ -16,6 +16,8 @@ spec:
       usernameClaim: preferred_username
       # Istio sidecar JWT validation needs to inspect HTTP. Terminate TLS
       # at the ingress gateway and let capsule-proxy speak HTTP in-mesh.
+      # Keep Istio mTLS (or equivalent) on that hop before disabling
+      # capsule-proxy TLS. The kube-apiserver must still trust this issuer.
       values:
         options:
           enableSSL: false

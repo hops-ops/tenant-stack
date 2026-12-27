@@ -107,6 +107,35 @@ validate\:%: generate-configuration
 
 test:
 	@if [ -z "$(RENDER_TESTS)" ]; then echo "No render tests found (tests/test-*). Skipping."; else up test run $(RENDER_TESTS); fi
+	@echo "=== Asserting jwtAuth disabled renders no Istio policies ==="
+	@if up composition render --xrd=$(DEFINITION) $(COMPOSITION) examples/tenantstacks/with-auth.yaml | \
+		grep -Eq 'kind: (RequestAuthentication|AuthorizationPolicy)|name: capsule-proxy-request-authentication|name: capsule-proxy-authorization-policy'; then \
+		echo "jwtAuth disabled unexpectedly rendered Istio policies"; \
+		exit 1; \
+	fi
+	@echo "=== Asserting jwtAuth enabled without issuer fails render ==="
+	@mkdir -p .tmp; \
+	printf '%s\n' \
+		'apiVersion: hops.ops.com.ai/v1alpha1' \
+		'kind: TenantStack' \
+		'metadata:' \
+		'  name: tenant' \
+		'  namespace: default' \
+		'spec:' \
+		'  clusterName: my-cluster' \
+		'  capsule:' \
+		'    proxy:' \
+		'      enabled: true' \
+		'      jwtAuth:' \
+		'        enabled: true' \
+		> .tmp/missing-issuer.yaml; \
+	if up composition render --xrd=$(DEFINITION) $(COMPOSITION) .tmp/missing-issuer.yaml >.tmp/missing-issuer.out 2>&1; then \
+		echo "expected render to fail when jwtAuth.enabled has no issuer"; \
+		cat .tmp/missing-issuer.out; \
+		rm -f .tmp/missing-issuer.yaml .tmp/missing-issuer.out; \
+		exit 1; \
+	fi; \
+	rm -f .tmp/missing-issuer.yaml .tmp/missing-issuer.out
 
 e2e:
 	up test run $(E2E_TESTS) --e2e
